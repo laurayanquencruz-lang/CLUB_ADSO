@@ -8,26 +8,24 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="../Assests/encabezado.css?v=3">
+    <link rel="stylesheet" href="../Assests/encabezado.css?v=5">
 </head>
 <body class="tema-amarillo">
     <!-- PARTE 1: Encabezado de navegación compartido (lo renderiza encabezado.js) -->
     <div id="encabezado-app"></div>
 
-    <!-- PARTE 2: Contenedor en 2 columnas (izquierda formulario vertical, derecha tabla de registros) -->
+    <!-- PARTE 2: Contenedor en 2 columnas (izquierda publicar actividad para Admin, derecha tabla de actividades) -->
     <div class="container-fluid px-4 py-4">
         <div class="row g-4 align-items-start">
-            <!-- PARTE 2A (Izquierda): Formulario para crear o editar una actividad (solo visible para Admin) -->
+            <!-- PARTE 2A (Izquierda): Formulario para publicar una nueva actividad (solo visible para Admin) -->
             <div class="col-12 col-lg-4" id="contenedorFormActividad">
                 <div class="card form-modulo-card shadow-sm border-0">
                     <div class="card-header bg-primary text-white py-3 d-flex justify-content-between align-items-center">
-                        <h5 class="mb-0" id="tituloFormActividad"><i class="fas fa-calendar-alt me-2"></i> Registro de Actividades</h5>
+                        <h5 class="mb-0" id="tituloFormActividad"><i class="fas fa-calendar-plus me-2"></i> Publicar Actividad</h5>
                         <a href="dashboard.html" class="btn btn-sm btn-outline-light">← Panel</a>
                     </div>
                     <div class="card-body p-4">
                         <form id="formActividad" action="../Modelo/gestionActividades.php" method="POST" class="needs-validation" novalidate>
-                            <input type="hidden" id="idActividad" name="idActividad">
-
                             <div class="row g-3">
                                 <div class="col-12">
                                     <label for="nombreActividad" class="form-label">Nombre de la Actividad</label>
@@ -72,12 +70,9 @@
                                 <div class="col-12">
                                     <div id="mensajeActividad" class="d-none alert mb-0 fw-semibold" role="alert" aria-live="polite"></div>
                                 </div>
-                                <div class="col-12 mt-2 d-grid gap-2">
+                                <div class="col-12 mt-2 d-grid">
                                     <button id="btnGuardarActividad" class="btn btn-primary py-2" type="submit">
-                                        <i class="fas fa-save me-2"></i> Guardar Actividad
-                                    </button>
-                                    <button id="btnCancelarEdicion" class="btn btn-secondary py-2 d-none" type="button">
-                                        <i class="fas fa-times me-1"></i> Cancelar edición
+                                        <i class="fas fa-bullhorn me-2"></i> Publicar Actividad
                                     </button>
                                 </div>
                             </div>
@@ -86,16 +81,19 @@
                 </div>
             </div>
 
-            <!-- PARTE 2B (Derecha): Tabla con todas las actividades guardadas en MySQL -->
+            <!-- PARTE 2B (Derecha): Tabla de actividades (Asociado: Inscribirse | Admin: Ver inscritos) -->
             <div class="col-12 col-lg-8" id="contenedorTablaActividad">
                 <div class="card tabla-modulo-card shadow-sm border-0">
                     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-                        <h5 class="mb-0 fw-bold text-primary"><i class="bi bi-table me-2"></i> Actividades Registradas</h5>
-                        <button type="button" id="btnRecargarActividades" class="btn btn-sm btn-outline-primary">
+                        <h5 class="mb-0 fw-bold text-primary"><i class="bi bi-table me-2"></i> Actividades Publicadas</h5>
+                        <button type="button" id="btnRecargarActividades" class="btn btn-sm btn-outline-dark fw-semibold">
                             <i class="bi bi-arrow-clockwise me-1"></i> Actualizar lista
                         </button>
                     </div>
                     <div class="card-body p-0">
+                        <!-- Mensaje de confirmación visible también cuando el Asociado se inscribe -->
+                        <div id="alertaInscripcion" class="d-none alert m-3 mb-0 fw-semibold" role="alert"></div>
+
                         <div class="table-responsive">
                             <table class="table table-hover align-middle mb-0">
                                 <thead class="table-light">
@@ -107,7 +105,7 @@
                                         <th>Cupos</th>
                                         <th>Responsable</th>
                                         <th>Descripción</th>
-                                        <th id="colAccionesActividades" class="text-center">Acciones</th>
+                                        <th id="colAccionesActividades" class="text-center">Inscritos</th>
                                     </tr>
                                 </thead>
                                 <tbody id="tablaActividades">
@@ -123,9 +121,47 @@
         </div>
     </div>
 
-    <!-- PARTE 3: Scripts de Bootstrap, encabezado compartido y controlador CRUD de actividades -->
+    <!-- PARTE 3: Modal para que el Administrador vea quién se ha inscrito en cada actividad -->
+    <div class="modal fade" id="modalInscritos" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-lg">
+            <div class="modal-content">
+                <div class="modal-header" style="background-color: #b57600; color: #ffffff;">
+                    <h5 class="modal-title fw-bold" id="tituloModalInscritos">
+                        <i class="bi bi-people-fill me-2"></i> Inscritos en la actividad
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Cerrar"></button>
+                </div>
+                <div class="modal-body p-0">
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>#</th>
+                                    <th>Documento</th>
+                                    <th>Nombre completo</th>
+                                    <th>Correo</th>
+                                    <th>Teléfono</th>
+                                    <th>Fecha de inscripción</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tablaListaInscritos">
+                                <tr>
+                                    <td colspan="6" class="text-center py-4 text-muted">Cargando inscritos...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cerrar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- PARTE 4: Scripts de Bootstrap, encabezado compartido y controlador de actividades -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="../Controlador/encabezado.js?v=2"></script>
-    <script src="../Controlador/Actividades.js?v=4"></script>
+    <script src="../Controlador/encabezado.js?v=20261201"></script>
+    <script src="../Controlador/Actividades.js?v=20261201"></script>
 </body>
 </html>

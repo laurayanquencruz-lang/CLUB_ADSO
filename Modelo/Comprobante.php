@@ -1,7 +1,7 @@
 <?php
 // ============================================================================
 // MODELO COMPROBANTE (Comprobante.php)
-// Consultas SQL sobre "comprobantes_pago" vinculando asociados y préstamos
+// Consultas SQL sobre "comprobantes_pago" y registro automático en "pagos"
 // ============================================================================
 require_once __DIR__ . '/../Config/conexion.php';
 
@@ -19,7 +19,8 @@ class Comprobante
     // --- PARTE 2: Consultas de lectura y conteo de solicitudes pendientes ---
     public function obtenerTodos()
     {
-        $sql = "SELECT c.idComprobante, c.documento, c.idPrestamo, c.mensaje, c.rutaImagen, c.estado, c.fechaEnvio,
+        $sql = "SELECT c.idComprobante, c.documento, c.idPrestamo, c.monto, c.metodoPago,
+                       c.mensaje, c.rutaImagen, c.estado, c.idPago, c.fechaEnvio,
                        a.Nombre, a.Apellido, a.Email,
                        p.ValorPrestamo, p.NumeroCuotas, p.Proposito
                 FROM comprobantes_pago c
@@ -34,7 +35,8 @@ class Comprobante
     // Lista únicamente los comprobantes enviados por un asociado específico junto con el préstamo
     public function obtenerPorDocumento($documento)
     {
-        $sql = "SELECT c.idComprobante, c.documento, c.idPrestamo, c.mensaje, c.rutaImagen, c.estado, c.fechaEnvio,
+        $sql = "SELECT c.idComprobante, c.documento, c.idPrestamo, c.monto, c.metodoPago,
+                       c.mensaje, c.rutaImagen, c.estado, c.idPago, c.fechaEnvio,
                        p.ValorPrestamo, p.NumeroCuotas, p.Proposito
                 FROM comprobantes_pago c
                 LEFT JOIN prestamos p ON c.idPrestamo = p.idPrestamos
@@ -83,22 +85,107 @@ class Comprobante
         return (int)$consulta->fetchColumn();
     }
 
-    // --- PARTE 3: Escritura (guardar envío, aprobar/rechazar estado y eliminar) ---
-    public function guardar($documento, $mensaje, $rutaImagen, $idPrestamo = null)
+    // --- PARTE 3: Escritura (guardar envío, aprobar + registrar pago automático, rechazar y eliminar) ---
+    public function guardar($documento, $mensaje, $rutaImagen, $idPrestamo = null, $monto = null, $metodoPago = 'Transferencia')
     {
-        $sql = "INSERT INTO comprobantes_pago (documento, idPrestamo, mensaje, rutaImagen, estado)
-                VALUES (:documento, :idPrestamo, :mensaje, :rutaImagen, 'Pendiente')";
+        $sql = "INSERT INTO comprobantes_pago (documento, idPrestamo, monto, metodoPago, mensaje, rutaImagen, estado)
+                VALUES (:documento, :idPrestamo, :monto, :metodoPago, :mensaje, :rutaImagen, 'Pendiente')";
         $consulta = $this->conexion->prepare($sql);
         $consulta->execute([
             ':documento'  => $documento,
             ':idPrestamo' => $idPrestamo,
+            ':monto'      => $monto,
+            ':metodoPago' => $metodoPago,
             ':mensaje'    => $mensaje,
             ':rutaImagen' => $rutaImagen
         ]);
         return $this->conexion->lastInsertId();
     }
 
-    // Cambia el estado de una solicitud (Pendiente, Aprobado o Rechazado)
+    // Aprueba una solicitud y registra automáticamente el pago en la tabla "pagos" (sin duplicar si ya existía)
+    public function aprobarYRegistrarPago($idComprobante, $monto, $metodoPago = 'Transferencia')
+    {
+        $this->conexion->beginTransaction();
+        try {
+            $registro = $this->obtenerPorId($idComprobante);
+            if (!$registro) {
+                $this->conexion->rollBack();
+                return null;
+            }
+
+            $concepto = !empty($registro['idPrestamo'])
+                ? "Abono Préstamo #" . $registro['idPrestamo']
+                : "Pago por Comprobante";
+
+            $fechaPago = !empty($registro['fechaEnvio'])
+                ? substr((string)$registro['fechaEnvio'], 0, 10)
+                : date('Y-m-d');
+
+            $numeroComprobante = "COMP-" . $registro['idComprobante'];
+            $observaciones = $registro['mensaje'];
+            $idPago = $registro['idPago'] ? (int)$registro['idPago'] : null;
+
+            if ($idPago === null) {
+                // Inserta automáticamente el registro en la tabla "pagos"
+                $sqlPago = "INSERT INTO pagos
+                            (documento, monto, concepto, metodoPago, fechaPago, numeroComprobante, observaciones)
+                            VALUES
+                            (:documento, :monto, :concepto, :metodoPago, :fechaPago, :numeroComprobante, :observaciones)";
+                $stmtPago = $this->conexion->prepare($sqlPago);
+                $stmtPago->execute([
+                    ':documento'         => $registro['documento'],
+                    ':monto'             => $monto,
+                    ':concepto'          => $concepto,
+                    ':metodoPago'        => $metodoPago,
+                    ':fechaPago'         => $fechaPago,
+                    ':numeroComprobante' => $numeroComprobante,
+                    ':observaciones'     => $observaciones
+                ]);
+                $idPago = (int)$this->conexion->lastInsertId();
+            } else {
+                // Si ya estaba enlazado a un pago, actualiza sus datos en vez de duplicarlo
+                $sqlPagoUpd = "UPDATE pagos
+                               SET monto = :monto,
+                                   concepto = :concepto,
+                                   metodoPago = :metodoPago,
+                                   observaciones = :observaciones
+                               WHERE idPago = :idPago";
+                $stmtUpd = $this->conexion->prepare($sqlPagoUpd);
+                $stmtUpd->execute([
+                    ':monto'         => $monto,
+                    ':concepto'      => $concepto,
+                    ':metodoPago'    => $metodoPago,
+                    ':observaciones' => $observaciones,
+                    ':idPago'        => $idPago
+                ]);
+            }
+
+            // Marca la solicitud como Aprobado y guarda el monto, método e idPago generado
+            $sqlComp = "UPDATE comprobantes_pago
+                        SET estado = 'Aprobado',
+                            monto = :monto,
+                            metodoPago = :metodoPago,
+                            idPago = :idPago
+                        WHERE idComprobante = :id";
+            $stmtComp = $this->conexion->prepare($sqlComp);
+            $stmtComp->execute([
+                ':monto'      => $monto,
+                ':metodoPago' => $metodoPago,
+                ':idPago'     => $idPago,
+                ':id'         => $idComprobante
+            ]);
+
+            $this->conexion->commit();
+            return $idPago;
+        } catch (Throwable $e) {
+            if ($this->conexion->inTransaction()) {
+                $this->conexion->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    // Cambia el estado de una solicitud (Pendiente o Rechazado)
     public function actualizarEstado($idComprobante, $estado)
     {
         $sql = "UPDATE comprobantes_pago SET estado = :estado WHERE idComprobante = :id";

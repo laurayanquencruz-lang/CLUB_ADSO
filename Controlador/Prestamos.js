@@ -14,6 +14,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const tituloForm = document.getElementById("tituloFormPrestamo");
     const mensajePrestamo = document.getElementById("mensajePrestamo");
     const listaTablasPrestamos = document.getElementById("listaTablasPrestamos");
+    const infoCupoAsociado = document.getElementById("infoCupoAsociado");
+
+    // Límites de negocio: máximo 3 préstamos y $80.000.000 en total por asociado
+    const MAX_PRESTAMOS = 3;
+    const MAX_MONTO = 80000000;
+    let prestamosCargados = [];
 
     let esAdministrador = (localStorage.getItem("rol") || "").toLowerCase() === "admin";
 
@@ -42,6 +48,35 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function formatearMoneda(valor) {
         return Number(valor || 0).toLocaleString("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 });
+    }
+
+    // Calcula cuántos préstamos y cuánto cupo disponible tiene el asociado seleccionado
+    function obtenerCupoAsociado(idAsociado, excluirIdPrestamo = null) {
+        const filtrados = prestamosCargados.filter((p) =>
+            String(p.idAsociado) === String(idAsociado) &&
+            (excluirIdPrestamo === null || String(p.idPrestamos) !== String(excluirIdPrestamo))
+        );
+        const cantidad = filtrados.length;
+        const totalPrestado = filtrados.reduce((acc, p) => acc + Number(p.ValorPrestamo || 0), 0);
+        return {
+            cantidad,
+            totalPrestado,
+            disponible: Math.max(0, MAX_MONTO - totalPrestado)
+        };
+    }
+
+    // Muestra debajo del selector el resumen de préstamos y cupo disponible del asociado
+    function actualizarInfoCupo() {
+        if (!infoCupoAsociado || !selectAsociado || !selectAsociado.value) {
+            if (infoCupoAsociado) infoCupoAsociado.classList.add("d-none");
+            return;
+        }
+        const excluir = inputId.value !== "" ? Number(inputId.value) : null;
+        const cupo = obtenerCupoAsociado(selectAsociado.value, excluir);
+        const sinCupo = cupo.cantidad >= MAX_PRESTAMOS || cupo.disponible <= 0;
+
+        infoCupoAsociado.className = `small fw-semibold mt-1 ${sinCupo ? "text-danger" : "text-primary"}`;
+        infoCupoAsociado.textContent = `Préstamos: ${cupo.cantidad} / ${MAX_PRESTAMOS} · Cupo disponible: ${formatearMoneda(cupo.disponible)}`;
     }
 
     async function solicitarApi(metodo, datos = null) {
@@ -127,8 +162,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const resumen = document.createElement("span");
         resumen.className = "badge rounded-pill px-3 py-2";
-        resumen.style.backgroundColor = "#653fa8";
-        resumen.textContent = `${cant} ${cant === 1 ? "préstamo" : "préstamos"} · Total: ${formatearMoneda(totalMonto)}`;
+        resumen.style.backgroundColor = cant >= MAX_PRESTAMOS ? "#b54524" : "#653fa8";
+        resumen.textContent = `${cant}/${MAX_PRESTAMOS} préstamos · Total: ${formatearMoneda(totalMonto)} (Disp: ${formatearMoneda(Math.max(0, MAX_MONTO - totalMonto))})`;
 
         header.append(titulo, resumen);
 
@@ -213,6 +248,8 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             const lista = resultado.prestamos || [];
+            prestamosCargados = lista;
+            actualizarInfoCupo();
             listaTablasPrestamos.replaceChildren();
 
             if (lista.length === 0) {
@@ -266,6 +303,7 @@ document.addEventListener("DOMContentLoaded", () => {
         botonCancelar.classList.remove("d-none");
         formPrestamo.classList.remove("was-validated");
         mostrarMensaje(`Editando préstamo #${p.idPrestamos} de ${p.Nombre} ${p.Apellido}. Modifica y pulsa Actualizar.`, "info");
+        actualizarInfoCupo();
         formPrestamo.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
@@ -276,6 +314,7 @@ document.addEventListener("DOMContentLoaded", () => {
         tituloForm.innerHTML = '<i class="fas fa-hand-holding-usd me-2"></i> Registro de Préstamos';
         botonGuardar.innerHTML = '<i class="fas fa-paper-plane me-2"></i> Registrar Préstamo';
         botonCancelar.classList.add("d-none");
+        actualizarInfoCupo();
     }
 
     async function eliminarPrestamo(p) {
@@ -305,6 +344,10 @@ document.addEventListener("DOMContentLoaded", () => {
         botonRecargar.addEventListener("click", cargarPrestamos);
     }
 
+    if (selectAsociado) {
+        selectAsociado.addEventListener("change", actualizarInfoCupo);
+    }
+
     if (formPrestamo) {
         formPrestamo.addEventListener("submit", async (e) => {
             e.preventDefault();
@@ -316,9 +359,27 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             const editando = inputId.value !== "";
+            const montoIngresado = Number(document.getElementById("montoPrestamo").value);
+            const idAsociadoSel = Number(selectAsociado.value);
+            const cupo = obtenerCupoAsociado(idAsociadoSel, editando ? Number(inputId.value) : null);
+
+            // Valida en el navegador máximo 3 préstamos y tope de $80.000.000
+            if (cupo.cantidad >= MAX_PRESTAMOS) {
+                mostrarMensaje(`Este asociado ya tiene el máximo permitido de ${MAX_PRESTAMOS} préstamos.`, "warning");
+                return;
+            }
+            if (montoIngresado > MAX_MONTO) {
+                mostrarMensaje(`El monto máximo que se puede prestar es ${formatearMoneda(MAX_MONTO)}.`, "warning");
+                return;
+            }
+            if ((cupo.totalPrestado + montoIngresado) > MAX_MONTO) {
+                mostrarMensaje(`El monto supera el límite de ${formatearMoneda(MAX_MONTO)} por asociado. Cupo disponible: ${formatearMoneda(cupo.disponible)}.`, "warning");
+                return;
+            }
+
             const datos = {
-                idAsociado: Number(selectAsociado.value),
-                ValorPrestamo: Number(document.getElementById("montoPrestamo").value),
+                idAsociado: idAsociadoSel,
+                ValorPrestamo: montoIngresado,
                 NumeroCuotas: Number(document.getElementById("cuotas").value),
                 TasaInteres: Number(document.getElementById("tasaInteres").value),
                 FechaPrestamo: document.getElementById("fechaDesembolso").value,

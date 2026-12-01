@@ -7,7 +7,11 @@ session_start();
 
 header("Content-Type: application/json; charset=UTF-8");
 
-// --- PARTE 1: Lectura de JSON y validación de monto, cuotas, tasa, fecha y garantía ---
+// Reglas de negocio para préstamos por asociado
+const MAX_PRESTAMOS_POR_ASOCIADO = 3;
+const MAX_MONTO_PRESTAMO = 80000000; // $80.000.000 COP máximo por asociado
+
+// --- PARTE 1: Lectura de JSON y validación de monto, cuotas, tasa, fecha, garantía y límites ---
 function leerDatosPrestamo()
 {
     $contenido = file_get_contents("php://input");
@@ -40,6 +44,10 @@ function validarPrestamo($datos)
         http_response_code(400);
         throw new Exception("Ingrese un monto de préstamo mayor a 0.");
     }
+    if ($valor > MAX_MONTO_PRESTAMO) {
+        http_response_code(400);
+        throw new Exception("El monto máximo permitido para prestar es de $80.000.000.");
+    }
     if ($tasa === false || $tasa < 0) {
         http_response_code(400);
         throw new Exception("Ingrese una tasa de interés válida.");
@@ -67,6 +75,24 @@ function validarPrestamo($datos)
         "Garantia"      => $garantia,
         "Proposito"     => $proposito !== "" ? substr($proposito, 0, 200) : null
     ];
+}
+
+// Verifica que el asociado no supere 3 préstamos ni los $80.000.000 en total
+function validarLimitesAsociado($prestamoModel, $idAsociado, $montoNuevo, $excluirIdPrestamo = null)
+{
+    $resumen = $prestamoModel->obtenerResumenAsociado($idAsociado, $excluirIdPrestamo);
+
+    if ($resumen['cantidad'] >= MAX_PRESTAMOS_POR_ASOCIADO) {
+        http_response_code(400);
+        throw new Exception("Este asociado ya alcanzó el límite máximo de 3 préstamos.");
+    }
+
+    $disponible = MAX_MONTO_PRESTAMO - $resumen['totalPrestado'];
+    if (($resumen['totalPrestado'] + $montoNuevo) > MAX_MONTO_PRESTAMO) {
+        http_response_code(400);
+        $disponibleFmt = number_format(max(0, $disponible), 0, ',', '.');
+        throw new Exception("El asociado supera el tope máximo de $80.000.000. Cupo disponible: \${$disponibleFmt}.");
+    }
 }
 
 // --- PARTE 2: Validación de sesión/rol y ejecución según método HTTP (GET, POST, PUT, DELETE) ---
@@ -108,6 +134,7 @@ try {
 
         case "POST":
             $datos = validarPrestamo(leerDatosPrestamo());
+            validarLimitesAsociado($prestamo, $datos["idAsociado"], $datos["ValorPrestamo"], null);
             $idCreado = $prestamo->guardar($datos);
             $resultado = [
                 "success"     => true,
@@ -125,6 +152,7 @@ try {
                 throw new Exception("El identificador del préstamo no es válido.");
             }
             $datos = validarPrestamo($datosRaw);
+            validarLimitesAsociado($prestamo, $datos["idAsociado"], $datos["ValorPrestamo"], $idPrestamos);
             $datos["idPrestamos"] = $idPrestamos;
 
             if (!$prestamo->editar($datos)) {

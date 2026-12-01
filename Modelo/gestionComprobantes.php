@@ -1,8 +1,8 @@
 <?php
 // ============================================================================
 // API DE COMPROBANTES DE PAGO (gestionComprobantes.php)
-// GET: lista solicitudes y pendientes | POST: sube foto + mensaje + idPrestamo
-// PUT: Admin aprueba/rechaza | DELETE: Admin elimina solicitud e imagen
+// GET: lista solicitudes y pendientes | POST: sube foto + monto + mensaje + idPrestamo
+// PUT: Admin aprueba (y registra el pago automáticamente) o rechaza | DELETE: Admin elimina
 // ============================================================================
 session_start();
 
@@ -49,12 +49,23 @@ try {
             ]);
             exit;
 
-        // POST: El asociado sube una foto del comprobante, el mensaje y opcionalmente el idPrestamo al que abona
+        // POST: El asociado sube foto del comprobante, monto, método de pago, mensaje y préstamo opcional
         case "POST":
             $mensaje = trim((string)($_POST["mensaje"] ?? ""));
             if ($mensaje === "") {
                 http_response_code(400);
                 throw new Exception("Escribe un mensaje explicando el comprobante de pago.");
+            }
+
+            $monto = filter_var($_POST["monto"] ?? null, FILTER_VALIDATE_FLOAT);
+            if ($monto === false || $monto <= 0) {
+                http_response_code(400);
+                throw new Exception("Ingresa el monto pagado (mayor a 0).");
+            }
+
+            $metodoPago = trim((string)($_POST["metodoPago"] ?? "Transferencia"));
+            if ($metodoPago === "" || strlen($metodoPago) > 50) {
+                $metodoPago = "Transferencia";
             }
 
             // Valida idPrestamo si el asociado seleccionó un préstamo específico
@@ -118,7 +129,7 @@ try {
                 throw new Exception("No se pudo guardar la foto en el servidor.");
             }
 
-            $idCreado = $comprobante->guardar($documento, $mensaje, $rutaWeb, $idPrestamo);
+            $idCreado = $comprobante->guardar($documento, $mensaje, $rutaWeb, $idPrestamo, $monto, $metodoPago);
 
             http_response_code(201);
             echo json_encode([
@@ -132,7 +143,7 @@ try {
             ]);
             exit;
 
-        // PUT: Solo Administrador puede Aprobar o Rechazar una solicitud
+        // PUT: Solo Administrador puede Aprobar (registra el pago en "pagos") o Rechazar
         case "PUT":
             if (!$esAdmin) {
                 http_response_code(403);
@@ -146,6 +157,37 @@ try {
             if ($id === false || !in_array($estado, ["Pendiente", "Aprobado", "Rechazado"], true)) {
                 http_response_code(400);
                 throw new Exception("Solicitud o estado inválido.");
+            }
+
+            if ($estado === "Aprobado") {
+                $registro = $comprobante->obtenerPorId($id);
+                if (!$registro) {
+                    http_response_code(404);
+                    throw new Exception("No se encontró la solicitud de comprobante.");
+                }
+
+                // Usa el monto enviado en PUT o el monto que el asociado registró en el comprobante
+                $montoRaw = isset($datos["monto"]) && $datos["monto"] !== "" ? $datos["monto"] : $registro["monto"];
+                $monto = filter_var($montoRaw, FILTER_VALIDATE_FLOAT);
+                if ($monto === false || $monto <= 0) {
+                    http_response_code(400);
+                    throw new Exception("Ingresa un monto mayor a 0 para aprobar y registrar el pago automáticamente.");
+                }
+
+                $metodoPago = trim((string)($datos["metodoPago"] ?? $registro["metodoPago"] ?? "Transferencia"));
+                if ($metodoPago === "") {
+                    $metodoPago = "Transferencia";
+                }
+
+                $idPagoCreado = $comprobante->aprobarYRegistrarPago($id, $monto, $metodoPago);
+
+                echo json_encode([
+                    "success"    => true,
+                    "idPago"     => $idPagoCreado,
+                    "pendientes" => $comprobante->contarPendientes(),
+                    "mensaje"    => "Solicitud aprobada y pago #{$idPagoCreado} registrado automáticamente en Pagos."
+                ]);
+                exit;
             }
 
             if (!$comprobante->actualizarEstado($id, $estado)) {

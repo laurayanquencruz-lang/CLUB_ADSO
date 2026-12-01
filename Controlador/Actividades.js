@@ -1,42 +1,48 @@
 // ============================================================================
-// CONTROLADOR CRUD DE ACTIVIDADES (Actividades.js)
-// Maneja listar (GET), crear (POST), editar/actualizar (PUT) y eliminar (DELETE)
+// CONTROLADOR DE ACTIVIDADES (Actividades.js)
+// Admin: solo publica actividades y consulta quién se ha inscrito en cada una
+// Asociado: visualiza actividades publicadas y pulsa "Inscribirse"
 // ============================================================================
 document.addEventListener("DOMContentLoaded", () => {
-    // --- PARTE 1: Referencias al DOM y estado del rol ---
+    // --- PARTE 1: Referencias al DOM y validación de sesión/rol ---
     const formularioActividad = document.getElementById("formActividad");
     const botonGuardar = document.getElementById("btnGuardarActividad");
-    const botonCancelar = document.getElementById("btnCancelarEdicion");
     const botonRecargar = document.getElementById("btnRecargarActividades");
-    const tituloForm = document.getElementById("tituloFormActividad");
     const contenedorForm = document.getElementById("contenedorFormActividad");
     const mensajeActividad = document.getElementById("mensajeActividad");
+    const alertaInscripcion = document.getElementById("alertaInscripcion");
     const tablaActividades = document.getElementById("tablaActividades");
     const colAcciones = document.getElementById("colAccionesActividades");
-    const inputId = document.getElementById("idActividad");
+    const tituloModalInscritos = document.getElementById("tituloModalInscritos");
+    const tablaListaInscritos = document.getElementById("tablaListaInscritos");
+    const modalInscritosEl = document.getElementById("modalInscritos");
+    const modalInscritos = modalInscritosEl && typeof bootstrap !== "undefined"
+        ? new bootstrap.Modal(modalInscritosEl)
+        : null;
 
     let esAdministrador = (localStorage.getItem("rol") || "").toLowerCase() === "admin";
 
-    // Verifica que el usuario haya iniciado sesión
     if (localStorage.getItem("logueado") !== "true") {
         window.location.replace("login.html");
         return;
     }
 
-    // Si es asociado (no admin), oculta el formulario y la columna de acciones (solo ver y actualizar lista)
+    // Adapta la interfaz según rol: Asociado oculta el formulario y ve columna "Inscripción"
     function aplicarPermisosRol() {
+        const contTabla = document.getElementById("contenedorTablaActividad");
         if (!esAdministrador) {
             if (contenedorForm) contenedorForm.classList.add("d-none");
-            if (colAcciones) colAcciones.classList.add("d-none");
-            const contTabla = document.getElementById("contenedorTablaActividad");
             if (contTabla) contTabla.classList.replace("col-lg-8", "col-lg-12");
+            if (colAcciones) colAcciones.textContent = "Inscripción";
+        } else {
+            if (colAcciones) colAcciones.textContent = "Inscritos";
         }
     }
 
     aplicarPermisosRol();
 
-    // Muestra un mensaje de estado (success, danger, warning o info)
-    function mostrarMensaje(texto, tipo) {
+    // --- PARTE 2: Mensajes y comunicación con el backend PHP ---
+    function mostrarMensajeForm(texto, tipo) {
         if (!mensajeActividad) return;
         const iconos = {
             success: "fa-check-circle",
@@ -47,11 +53,15 @@ document.addEventListener("DOMContentLoaded", () => {
         const icono = iconos[tipo] || "fa-info-circle";
         mensajeActividad.className = `alert alert-${tipo} mb-0 fw-semibold`;
         mensajeActividad.innerHTML = `<i class="fas ${icono} me-2"></i>${texto}`;
-        mensajeActividad.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
 
-    // --- PARTE 2: Comunicación con el backend PHP (gestionActividades.php) ---
-    async function solicitarApi(metodo, datos = null) {
+    function mostrarAlertaTabla(texto, tipo) {
+        if (!alertaInscripcion) return;
+        alertaInscripcion.className = `alert alert-${tipo} m-3 mb-0 fw-semibold`;
+        alertaInscripcion.textContent = texto;
+    }
+
+    async function solicitarApi(metodo, datos = null, query = "") {
         const opciones = {
             method: metodo,
             credentials: "same-origin",
@@ -61,7 +71,7 @@ document.addEventListener("DOMContentLoaded", () => {
             opciones.body = JSON.stringify(datos);
         }
 
-        const respuesta = await fetch("../Modelo/gestionActividades.php", opciones);
+        const respuesta = await fetch(`../Modelo/gestionActividades.php${query}`, opciones);
         const texto = await respuesta.text();
         let resultado;
         try {
@@ -71,7 +81,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         if (respuesta.status === 401) {
-            mostrarMensaje(resultado.mensaje || "Tu sesión expiró. Redirigiendo al login...", "danger");
+            mostrarAlertaTabla(resultado.mensaje || "Tu sesión expiró. Redirigiendo al login...", "danger");
             setTimeout(() => {
                 localStorage.clear();
                 window.location.replace("login.html");
@@ -86,14 +96,14 @@ document.addEventListener("DOMContentLoaded", () => {
         return resultado;
     }
 
-    // Crea una celda <td> segura con texto plano
-    function crearCelda(texto) {
+    function crearCelda(texto, clase = "") {
         const td = document.createElement("td");
+        if (clase) td.className = clase;
         td.textContent = texto ?? "-";
         return td;
     }
 
-    // --- PARTE 3: Cargar y renderizar la tabla de actividades ---
+    // --- PARTE 3: Cargar y dibujar la tabla de actividades ---
     async function cargarActividades() {
         if (!tablaActividades) return;
         try {
@@ -105,51 +115,62 @@ document.addEventListener("DOMContentLoaded", () => {
             tablaActividades.replaceChildren();
 
             if (lista.length === 0) {
-                const fila = document.createElement("tr");
-                const celda = document.createElement("td");
-                celda.colSpan = esAdministrador ? 8 : 7;
-                celda.className = "text-center py-4 text-muted";
-                celda.textContent = "No hay actividades registradas todavía.";
-                fila.append(celda);
-                tablaActividades.append(fila);
+                tablaActividades.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted">No hay actividades publicadas todavía.</td></tr>';
                 return;
             }
 
             lista.forEach((act) => {
                 const fila = document.createElement("tr");
                 const horaCorta = act.HoraInicio ? String(act.HoraInicio).slice(0, 5) : "-";
+                const inscritos = Number(act.totalInscritos || 0);
+                const cuposMax = Number(act.Cupos || 0);
+                const yaInscrito = Number(act.yaInscrito || 0) > 0;
+                const sinCupos = cuposMax > 0 && inscritos >= cuposMax;
 
                 fila.append(
-                    crearCelda(act.NombreActividad),
+                    crearCelda(act.NombreActividad, "fw-semibold"),
                     crearCelda(act.TipoActividad || "-"),
-                    crearCelda(act.FechaEvento || "-"),
-                    crearCelda(horaCorta),
-                    crearCelda(act.Cupos ?? "-"),
+                    crearCelda(act.FechaEvento || "-", "text-nowrap"),
+                    crearCelda(horaCorta, "text-nowrap"),
+                    crearCelda(`${inscritos} / ${cuposMax}`, "text-nowrap fw-semibold"),
                     crearCelda(act.Responsable || "-"),
                     crearCelda(act.Descripcion || "-")
                 );
 
-                // Agrega botones Editar y Eliminar si es administrador
+                const tdAccion = document.createElement("td");
+                tdAccion.className = "text-center text-nowrap";
+
                 if (esAdministrador) {
-                    const tdAcciones = document.createElement("td");
-                    tdAcciones.className = "text-center text-nowrap";
-
-                    const btnEditar = document.createElement("button");
-                    btnEditar.type = "button";
-                    btnEditar.className = "btn btn-sm btn-outline-primary me-1";
-                    btnEditar.innerHTML = '<i class="bi bi-pencil-square"></i> Editar';
-                    btnEditar.addEventListener("click", () => cargarEnFormulario(act));
-
-                    const btnEliminar = document.createElement("button");
-                    btnEliminar.type = "button";
-                    btnEliminar.className = "btn btn-sm btn-outline-danger";
-                    btnEliminar.innerHTML = '<i class="bi bi-trash"></i> Eliminar';
-                    btnEliminar.addEventListener("click", () => eliminarActividad(act));
-
-                    tdAcciones.append(btnEditar, btnEliminar);
-                    fila.append(tdAcciones);
+                    // En Administrador: únicamente ver quién se ha inscrito en cada actividad
+                    const btnVer = document.createElement("button");
+                    btnVer.type = "button";
+                    btnVer.className = "btn btn-sm btn-outline-dark fw-semibold";
+                    btnVer.innerHTML = `<i class="bi bi-people-fill me-1"></i> Ver inscritos (${inscritos})`;
+                    btnVer.addEventListener("click", () => verInscritos(act));
+                    tdAccion.append(btnVer);
+                } else {
+                    // En Asociado: botón Inscribirse (o estado Inscrito / Sin cupos)
+                    if (yaInscrito) {
+                        const badgeOk = document.createElement("span");
+                        badgeOk.className = "badge rounded-pill bg-success px-3 py-2";
+                        badgeOk.innerHTML = '<i class="bi bi-check-circle-fill me-1"></i> Inscrito';
+                        tdAccion.append(badgeOk);
+                    } else if (sinCupos) {
+                        const badgeLleno = document.createElement("span");
+                        badgeLleno.className = "badge rounded-pill bg-secondary px-3 py-2";
+                        badgeLleno.textContent = "Sin cupos";
+                        tdAccion.append(badgeLleno);
+                    } else {
+                        const btnInscribirse = document.createElement("button");
+                        btnInscribirse.type = "button";
+                        btnInscribirse.className = "btn btn-sm btn-success fw-semibold";
+                        btnInscribirse.innerHTML = '<i class="bi bi-person-plus-fill me-1"></i> Inscribirse';
+                        btnInscribirse.addEventListener("click", () => inscribirseActividad(act, btnInscribirse));
+                        tdAccion.append(btnInscribirse);
+                    }
                 }
 
+                fila.append(tdAccion);
                 tablaActividades.append(fila);
             });
         } catch (error) {
@@ -158,77 +179,74 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
-    // --- PARTE 4: Acciones de edición, cancelación y eliminación ---
-    function cargarEnFormulario(act) {
-        inputId.value = act.idActividad;
-        document.getElementById("nombreActividad").value = act.NombreActividad || "";
-        document.getElementById("tipoActividad").value = act.TipoActividad || "";
-        document.getElementById("fechaActividad").value = act.FechaEvento || "";
-        document.getElementById("horaInicio").value = act.HoraInicio ? String(act.HoraInicio).slice(0, 5) : "";
-        document.getElementById("cupos").value = act.Cupos ?? "";
-        document.getElementById("responsable").value = act.Responsable || "";
-        document.getElementById("descripcion").value = act.Descripcion || "";
+    // --- PARTE 4: Inscripción del Asociado y consulta de inscritos del Administrador ---
+    async function inscribirseActividad(act, boton) {
+        if (!confirm(`¿Deseas inscribirte en la actividad "${act.NombreActividad}"?`)) return;
 
-        tituloForm.innerHTML = `<i class="fas fa-edit me-2"></i> Editar Actividad #${act.idActividad}`;
-        botonGuardar.innerHTML = '<i class="fas fa-sync-alt me-2"></i> Actualizar Actividad';
-        botonGuardar.classList.replace("btn-primary", "btn-warning");
-        botonCancelar.classList.remove("d-none");
-        formularioActividad.classList.remove("was-validated");
-        mostrarMensaje(`Editando la actividad "${act.NombreActividad}". Modifica los campos y pulsa Actualizar.`, "info");
-        formularioActividad.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-
-    // Restaura el formulario al modo "Crear nueva actividad"
-    function cancelarEdicion() {
-        inputId.value = "";
-        formularioActividad.reset();
-        formularioActividad.classList.remove("was-validated");
-        tituloForm.innerHTML = '<i class="fas fa-calendar-alt me-2"></i> Registro de Actividades';
-        botonGuardar.innerHTML = '<i class="fas fa-save me-2"></i> Guardar Actividad';
-        botonGuardar.classList.replace("btn-warning", "btn-primary");
-        botonCancelar.classList.add("d-none");
-    }
-
-    // Elimina una actividad tras confirmar con el usuario
-    async function eliminarActividad(act) {
-        const confirmar = confirm(`¿Seguro que deseas eliminar la actividad "${act.NombreActividad}"?`);
-        if (!confirmar) return;
-
+        boton.disabled = true;
         try {
-            const resultado = await solicitarApi("DELETE", { idActividad: Number(act.idActividad) });
-            if (String(inputId.value) === String(act.idActividad)) {
-                cancelarEdicion();
-            }
-            mostrarMensaje(resultado.mensaje || "Actividad eliminada correctamente.", "success");
+            const resultado = await solicitarApi("POST", {
+                accion: "inscribirse",
+                idActividad: Number(act.idActividad)
+            });
+            mostrarAlertaTabla(resultado.mensaje || "¡Inscripción exitosa!", "success");
             await cargarActividades();
         } catch (error) {
-            mostrarMensaje(error.message || "Error al eliminar la actividad.", "danger");
+            mostrarAlertaTabla(error.message || "No se pudo completar la inscripción.", "danger");
+            boton.disabled = false;
         }
     }
 
-    if (botonCancelar) {
-        botonCancelar.addEventListener("click", () => {
-            cancelarEdicion();
-            mensajeActividad.classList.add("d-none");
-        });
+    async function verInscritos(act) {
+        if (!modalInscritos || !tablaListaInscritos) return;
+        tituloModalInscritos.innerHTML = `<i class="bi bi-people-fill me-2"></i> Inscritos en: ${act.NombreActividad}`;
+        tablaListaInscritos.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">Cargando inscritos...</td></tr>';
+        modalInscritos.show();
+
+        try {
+            const resultado = await solicitarApi("GET", null, `?inscritos=${encodeURIComponent(act.idActividad)}`);
+            const inscritos = resultado.inscritos || [];
+            tablaListaInscritos.replaceChildren();
+
+            if (inscritos.length === 0) {
+                tablaListaInscritos.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">Aún no hay asociados inscritos en esta actividad.</td></tr>';
+                return;
+            }
+
+            inscritos.forEach((persona, idx) => {
+                const fila = document.createElement("tr");
+                const nombreCompleto = `${persona.Nombre || ""} ${persona.Apellido || ""}`.trim();
+                fila.append(
+                    crearCelda(`#${idx + 1}`, "fw-bold"),
+                    crearCelda(persona.Documento || "-"),
+                    crearCelda(nombreCompleto || "-"),
+                    crearCelda(persona.Email || "-"),
+                    crearCelda(persona.Telefono || "-"),
+                    crearCelda(persona.FechaInscripcion || "-", "text-nowrap")
+                );
+                tablaListaInscritos.append(fila);
+            });
+        } catch (error) {
+            tablaListaInscritos.innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger">${error.message}</td></tr>`;
+        }
     }
 
+    // --- PARTE 5: Publicar una nueva actividad (solo Administrador) ---
     if (botonRecargar) {
         botonRecargar.addEventListener("click", cargarActividades);
     }
 
-    // --- PARTE 5: Evento submit del formulario (POST crear / PUT actualizar) ---
     if (formularioActividad) {
         formularioActividad.addEventListener("submit", async (evento) => {
             evento.preventDefault();
+            if (!esAdministrador) return;
 
             if (!formularioActividad.checkValidity()) {
                 formularioActividad.classList.add("was-validated");
-                mostrarMensaje("Por favor completa todos los campos obligatorios.", "warning");
+                mostrarMensajeForm("Por favor completa todos los campos obligatorios.", "warning");
                 return;
             }
 
-            const editando = inputId.value !== "";
             const datos = {
                 nombreActividad: document.getElementById("nombreActividad").value.trim(),
                 tipoActividad: document.getElementById("tipoActividad").value,
@@ -239,27 +257,23 @@ document.addEventListener("DOMContentLoaded", () => {
                 descripcion: document.getElementById("descripcion").value.trim()
             };
 
-            if (editando) {
-                datos.idActividad = Number(inputId.value);
-            }
-
             botonGuardar.disabled = true;
-            mostrarMensaje(editando ? "Actualizando actividad..." : "Guardando actividad...", "info");
+            mostrarMensajeForm("Publicando actividad...", "info");
 
             try {
-                const resultado = await solicitarApi(editando ? "PUT" : "POST", datos);
-                cancelarEdicion();
-                mostrarMensaje(resultado.mensaje || (editando ? "Actividad actualizada." : "Actividad guardada."), "success");
+                const resultado = await solicitarApi("POST", datos);
+                formularioActividad.reset();
+                formularioActividad.classList.remove("was-validated");
+                mostrarMensajeForm(resultado.mensaje || "Actividad publicada exitosamente.", "success");
                 await cargarActividades();
             } catch (error) {
-                console.error("Error al guardar/actualizar actividad:", error);
-                mostrarMensaje(error.message || "Ocurrió un error al procesar la actividad.", "danger");
+                console.error("Error al publicar actividad:", error);
+                mostrarMensajeForm(error.message || "Ocurrió un error al publicar la actividad.", "danger");
             } finally {
                 botonGuardar.disabled = false;
             }
         });
     }
 
-    // Carga inicial de la tabla al abrir la página
     cargarActividades();
 });

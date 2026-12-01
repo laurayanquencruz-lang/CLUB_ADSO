@@ -54,6 +54,29 @@ class Prestamo
         return $consulta->fetchAll();
     }
 
+    // Cuenta cuántos préstamos y cuánto monto acumulado tiene un asociado (puede excluir un préstamo al editar)
+    public function obtenerResumenAsociado($idAsociado, $excluirIdPrestamo = null)
+    {
+        $sql = "SELECT COUNT(*) AS cantidad, COALESCE(SUM(ValorPrestamo), 0) AS totalPrestado
+                FROM prestamos
+                WHERE idAsociado = :idAsociado";
+        $params = [':idAsociado' => $idAsociado];
+
+        if ($excluirIdPrestamo !== null) {
+            $sql .= " AND idPrestamos <> :excluirId";
+            $params[':excluirId'] = $excluirIdPrestamo;
+        }
+
+        $consulta = $this->conexion->prepare($sql);
+        $consulta->execute($params);
+        $fila = $consulta->fetch();
+
+        return [
+            'cantidad'      => (int)($fila['cantidad'] ?? 0),
+            'totalPrestado' => (float)($fila['totalPrestado'] ?? 0)
+        ];
+    }
+
     // --- PARTE 3: Operaciones de escritura (guardar, editar y eliminar préstamos) ---
     public function guardar($datos)
     {

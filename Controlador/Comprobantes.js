@@ -11,6 +11,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const form = document.getElementById("formComprobante");
     const selectPrestamo = document.getElementById("prestamoComprobante");
+    const inputMonto = document.getElementById("montoComprobante");
+    const selectMetodo = document.getElementById("metodoComprobante");
     const bannerPrestamo = document.getElementById("bannerPrestamoSeleccionado");
     const textoBannerPrestamo = document.getElementById("textoPrestamoSeleccionado");
     const inputFoto = document.getElementById("fotoComprobante");
@@ -127,7 +129,7 @@ document.addEventListener("DOMContentLoaded", () => {
             tabla.replaceChildren();
 
             if (lista.length === 0) {
-                tabla.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-muted">Aún no has enviado comprobantes de pago.</td></tr>';
+                tabla.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-muted">Aún no has enviado comprobantes de pago.</td></tr>';
                 return;
             }
 
@@ -149,6 +151,10 @@ document.addEventListener("DOMContentLoaded", () => {
                     tdPrestamo.textContent = "Pago general";
                 }
 
+                const tdMonto = document.createElement("td");
+                tdMonto.className = "fw-semibold text-nowrap";
+                tdMonto.textContent = item.monto ? formatearMoneda(item.monto) : "-";
+
                 const tdFoto = document.createElement("td");
                 const img = document.createElement("img");
                 img.src = item.rutaImagen;
@@ -168,12 +174,12 @@ document.addEventListener("DOMContentLoaded", () => {
                 tdEstado.className = "text-center";
                 tdEstado.append(crearBadgeEstado(item.estado));
 
-                fila.append(tdFecha, tdPrestamo, tdFoto, tdMensaje, tdEstado);
+                fila.append(tdFecha, tdPrestamo, tdMonto, tdFoto, tdMensaje, tdEstado);
                 tabla.append(fila);
             });
         } catch (error) {
             console.error("Error al cargar comprobantes:", error);
-            tabla.innerHTML = `<tr><td colspan="5" class="text-center py-4 text-danger">${error.message}</td></tr>`;
+            tabla.innerHTML = `<tr><td colspan="6" class="text-center py-4 text-danger">${error.message}</td></tr>`;
         }
     }
 
@@ -183,7 +189,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
         const archivo = inputFoto.files?.[0];
         const textoMensaje = inputMensaje.value.trim();
+        const montoValor = Number(inputMonto?.value || 0);
 
+        if (!montoValor || montoValor <= 0) {
+            mostrarMensaje("Ingresa el monto pagado (mayor a 0).", "warning");
+            return;
+        }
         if (!archivo) {
             mostrarMensaje("Selecciona una foto del comprobante antes de enviar.", "warning");
             return;
@@ -196,6 +207,8 @@ document.addEventListener("DOMContentLoaded", () => {
         const formData = new FormData();
         formData.append("foto", archivo);
         formData.append("mensaje", textoMensaje);
+        formData.append("monto", String(montoValor));
+        formData.append("metodoPago", selectMetodo?.value || "Transferencia");
         if (selectPrestamo.value) {
             formData.append("idPrestamo", selectPrestamo.value);
         }

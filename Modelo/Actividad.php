@@ -1,92 +1,59 @@
 <?php
-
-// Importa la clase Conexion para poder conectarse a la base de datos mr_club
+// ============================================================================
+// MODELO ACTIVIDAD (Actividad.php)
+// Consultas SQL de actividades y de inscripciones (tabla "actividades_asociado")
+// ============================================================================
 require_once __DIR__ . '/../Config/conexion.php';
 
-// Clase Modelo que contiene todas las consultas SQL de la tabla "actividades"
 class Actividad
 {
-    // Propiedad privada donde se guarda la conexión PDO activa
+    // --- PARTE 1: Conexión PDO a la base de datos ---
     private $conexion;
 
-    // Constructor: se ejecuta automáticamente al hacer "new Actividad()"
     public function __construct()
     {
-        // Crea un objeto de la clase Conexion
         $conexion = new Conexion();
-        // Abre la conexión a MySQL y la guarda en $this->conexion
         $this->conexion = $conexion->conectar();
     }
 
-    // Consulta y devuelve todas las actividades ordenadas por fecha y hora ascendente
-    public function obtenerActividades()
+    // --- PARTE 2: Consultas de lectura (actividades con conteo de inscritos y lista de inscritos) ---
+    public function obtenerActividades($documentoUsuario = null)
     {
-        // Sentencia SQL para traer todas las filas ordenadas cronológicamente
-        $sql = "SELECT * FROM actividades ORDER BY FechaEvento ASC, HoraInicio ASC";
-        // Prepara la consulta en PDO
+        $sql = "SELECT a.*,
+                       (SELECT COUNT(*) FROM actividades_asociado aa WHERE aa.idActividades = a.idActividad) AS totalInscritos,
+                       (SELECT COUNT(*)
+                        FROM actividades_asociado aa2
+                        INNER JOIN asociados aso ON aa2.idAsociado = aso.idAsociado
+                        WHERE aa2.idActividades = a.idActividad AND aso.Documento = :documento) AS yaInscrito
+                FROM actividades a
+                ORDER BY a.FechaEvento ASC, a.HoraInicio ASC";
         $consulta = $this->conexion->prepare($sql);
-        // Ejecuta la consulta en MySQL
-        $consulta->execute();
-        // Devuelve todas las filas encontradas como un arreglo asociativo
+        $consulta->execute([':documento' => $documentoUsuario ?? '']);
         return $consulta->fetchAll();
     }
 
-    // Inserta una nueva actividad en la tabla "actividades" y retorna el ID generado
+    // Devuelve la lista de asociados inscritos en una actividad específica (para el Administrador)
+    public function obtenerInscritos($idActividad)
+    {
+        $sql = "SELECT a.Documento, a.Nombre, a.Apellido, a.Email, a.Telefono, aa.FechaInscripcion
+                FROM actividades_asociado aa
+                INNER JOIN asociados a ON aa.idAsociado = a.idAsociado
+                WHERE aa.idActividades = :idActividad
+                ORDER BY aa.FechaInscripcion ASC";
+        $consulta = $this->conexion->prepare($sql);
+        $consulta->execute([':idActividad' => $idActividad]);
+        return $consulta->fetchAll();
+    }
+
+    // --- PARTE 3: Escritura (publicar actividad e inscribir asociado) ---
     public function guardar($datos)
     {
-        // Sentencia SQL INSERT con marcadores seguros (:parametro) para evitar inyección SQL
         $sql = "INSERT INTO actividades
                 (NombreActividad, TipoActividad, FechaEvento, HoraInicio, Cupos, Responsable, Descripcion)
                 VALUES
                 (:NombreActividad, :TipoActividad, :FechaEvento, :HoraInicio, :Cupos, :Responsable, :Descripcion)";
 
-        // Prepara la sentencia SQL antes de enviar los valores
         $consulta = $this->conexion->prepare($sql);
-        // Ejecuta el INSERT reemplazando cada marcador por su dato correspondiente
-        $consulta->execute([
-            ":NombreActividad" => $datos['nombreActividad'], // Nombre de la actividad
-            ":TipoActividad"   => $datos['tipoActividad'],   // Categoría (Académica, Deportiva, etc.)
-            ":FechaEvento"     => $datos['fechaActividad'],  // Fecha del evento (YYYY-MM-DD)
-            ":HoraInicio"      => $datos['horaInicio'],      // Hora de inicio (HH:MM)
-            ":Cupos"           => $datos['cupos'],           // Número de cupos disponibles
-            ":Responsable"     => $datos['responsable'],     // Persona encargada o instructor
-            ":Descripcion"     => $datos['descripcion']      // Detalles adicionales (o NULL)
-        ]);
-
-        // Devuelve el idActividad auto-incremental creado por MySQL
-        return $this->conexion->lastInsertId();
-    }
-
-    // Elimina una actividad de la base de datos según su idActividad
-    public function eliminar($idActividad)
-    {
-        // Sentencia SQL DELETE filtrando por el identificador único
-        $sql = "DELETE FROM actividades WHERE idActividad = :idActividad";
-        // Prepara la consulta segura
-        $consulta = $this->conexion->prepare($sql);
-        // Ejecuta el borrado pasando el ID recibido
-        $consulta->execute([':idActividad' => $idActividad]);
-        // Devuelve true si realmente se eliminó al menos una fila, o false si no existía
-        return $consulta->rowCount() > 0;
-    }
-
-    // Actualiza los datos de una actividad existente en la tabla "actividades"
-    public function editar($datos)
-    {
-        // Sentencia SQL UPDATE para modificar las columnas de un registro específico
-        $sql = "UPDATE actividades
-                SET NombreActividad = :NombreActividad,
-                    TipoActividad = :TipoActividad,
-                    FechaEvento = :FechaEvento,
-                    HoraInicio = :HoraInicio,
-                    Cupos = :Cupos,
-                    Responsable = :Responsable,
-                    Descripcion = :Descripcion
-                WHERE idActividad = :idActividad";
-
-        // Prepara la consulta UPDATE
-        $consulta = $this->conexion->prepare($sql);
-        // Ejecuta la actualización con los nuevos valores y el ID del registro
         $consulta->execute([
             ":NombreActividad" => $datos['nombreActividad'],
             ":TipoActividad"   => $datos['tipoActividad'],
@@ -94,21 +61,57 @@ class Actividad
             ":HoraInicio"      => $datos['horaInicio'],
             ":Cupos"           => $datos['cupos'],
             ":Responsable"     => $datos['responsable'],
-            ":Descripcion"     => $datos['descripcion'],
-            ":idActividad"     => $datos['idActividad']
+            ":Descripcion"     => $datos['descripcion']
         ]);
 
-        // Si se modificó al menos una fila, devuelve true de inmediato
-        if ($consulta->rowCount() > 0) {
-            return true;
+        return $this->conexion->lastInsertId();
+    }
+
+    // Inscribe a un asociado (por su Documento) en una actividad validando cupos y duplicados
+    public function inscribirAsociado($idActividad, $documento)
+    {
+        // Busca el idAsociado del usuario autenticado
+        $stmtAsoc = $this->conexion->prepare("SELECT idAsociado FROM asociados WHERE Documento = :doc LIMIT 1");
+        $stmtAsoc->execute([':doc' => $documento]);
+        $idAsociado = $stmtAsoc->fetchColumn();
+
+        if (!$idAsociado) {
+            throw new Exception("No se encontró tu cuenta de asociado.");
         }
 
-        // Si rowCount() fue 0 (porque guardaron exactamente los mismos datos), verifica si el ID existe
-        $verificar = $this->conexion->prepare("SELECT 1 FROM actividades WHERE idActividad = :idActividad");
-        // Ejecuta la verificación de existencia
-        $verificar->execute([':idActividad' => $datos['idActividad']]);
+        // Verifica que la actividad exista y consulta sus cupos máximos
+        $stmtAct = $this->conexion->prepare("SELECT NombreActividad, Cupos FROM actividades WHERE idActividad = :id LIMIT 1");
+        $stmtAct->execute([':id' => $idActividad]);
+        $act = $stmtAct->fetch();
 
-        // Devuelve true si la actividad existe, o false si el ID no estaba en la tabla
-        return (bool)$verificar->fetchColumn();
+        if (!$act) {
+            throw new Exception("La actividad seleccionada no existe.");
+        }
+
+        // Verifica si el asociado ya está inscrito en esta actividad
+        $stmtDup = $this->conexion->prepare("SELECT 1 FROM actividades_asociado WHERE idAsociado = :asoc AND idActividades = :act LIMIT 1");
+        $stmtDup->execute([':asoc' => $idAsociado, ':act' => $idActividad]);
+        if ($stmtDup->fetchColumn()) {
+            throw new Exception("Ya estás inscrito en esta actividad.");
+        }
+
+        // Verifica que todavía haya cupos disponibles
+        $stmtCont = $this->conexion->prepare("SELECT COUNT(*) FROM actividades_asociado WHERE idActividades = :act");
+        $stmtCont->execute([':act' => $idActividad]);
+        $inscritosActuales = (int)$stmtCont->fetchColumn();
+        $cuposMax = (int)($act['Cupos'] ?? 0);
+
+        if ($cuposMax > 0 && $inscritosActuales >= $cuposMax) {
+            throw new Exception("Lo sentimos, ya no hay cupos disponibles para esta actividad.");
+        }
+
+        // Registra la inscripción en actividades_asociado
+        $stmtIns = $this->conexion->prepare("INSERT INTO actividades_asociado (idAsociado, idActividades) VALUES (:asoc, :act)");
+        $stmtIns->execute([
+            ':asoc' => $idAsociado,
+            ':act'  => $idActividad
+        ]);
+
+        return $act['NombreActividad'];
     }
 }

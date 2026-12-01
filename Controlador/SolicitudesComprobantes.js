@@ -22,6 +22,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const tituloModal = document.getElementById("tituloModalSolicitud");
     const mensajeModal = document.getElementById("mensajeModalSolicitud");
     const modal = new bootstrap.Modal(document.getElementById("modalVerSolicitud"));
+    const modalAprobarEl = document.getElementById("modalAprobarPago");
+    const modalAprobar = modalAprobarEl ? new bootstrap.Modal(modalAprobarEl) : null;
+    const formAprobar = document.getElementById("formAprobarPago");
 
     // --- PARTE 2: Mensajes, contadores de pendientes y formato de préstamo ---
     function mostrarMensaje(texto, tipo) {
@@ -86,7 +89,7 @@ document.addEventListener("DOMContentLoaded", () => {
             tabla.replaceChildren();
 
             if (lista.length === 0) {
-                tabla.innerHTML = '<tr><td colspan="7" class="text-center py-4 text-muted">No hay solicitudes de comprobante por el momento.</td></tr>';
+                tabla.innerHTML = '<tr><td colspan="8" class="text-center py-4 text-muted">No hay solicitudes de comprobante por el momento.</td></tr>';
                 return;
             }
 
@@ -114,6 +117,12 @@ document.addEventListener("DOMContentLoaded", () => {
                     tdPrestamo.append(badgeGeneral);
                 }
 
+                const tdMonto = document.createElement("td");
+                tdMonto.className = "fw-bold text-nowrap";
+                tdMonto.textContent = sol.monto && Number(sol.monto) > 0
+                    ? formatearMoneda(sol.monto)
+                    : "Sin monto";
+
                 const tdFecha = document.createElement("td");
                 tdFecha.className = "text-nowrap";
                 tdFecha.textContent = sol.fechaEnvio || "-";
@@ -127,7 +136,8 @@ document.addEventListener("DOMContentLoaded", () => {
                 img.addEventListener("click", () => {
                     tituloModal.textContent = `Comprobante de ${nombre}`;
                     imgModal.src = sol.rutaImagen;
-                    mensajeModal.textContent = `Abono para: ${textoPrestamo} | Mensaje: ${sol.mensaje}`;
+                    const montoTxt = sol.monto ? ` | Monto: ${formatearMoneda(sol.monto)}` : "";
+                    mensajeModal.textContent = `Abono para: ${textoPrestamo}${montoTxt} | Mensaje: ${sol.mensaje}`;
                     modal.show();
                 });
                 tdFoto.append(img);
@@ -147,7 +157,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 btnAprobar.className = "btn btn-sm btn-success me-1";
                 btnAprobar.innerHTML = '<i class="bi bi-check-lg"></i> Aprobar';
                 btnAprobar.disabled = sol.estado === "Aprobado";
-                btnAprobar.addEventListener("click", () => cambiarEstado(sol.idComprobante, "Aprobado"));
+                btnAprobar.addEventListener("click", () => aprobarSolicitud(sol, nombre, textoPrestamo));
 
                 const btnRechazar = document.createElement("button");
                 btnRechazar.type = "button";
@@ -165,23 +175,55 @@ document.addEventListener("DOMContentLoaded", () => {
 
                 tdAcciones.append(btnAprobar, btnRechazar, btnEliminar);
 
-                fila.append(tdAsociado, tdPrestamo, tdFecha, tdFoto, tdMensaje, tdEstado, tdAcciones);
+                fila.append(tdAsociado, tdPrestamo, tdMonto, tdFecha, tdFoto, tdMensaje, tdEstado, tdAcciones);
                 tabla.append(fila);
             });
         } catch (error) {
             console.error("Error al cargar solicitudes:", error);
-            tabla.innerHTML = `<tr><td colspan="7" class="text-center py-4 text-danger">${error.message}</td></tr>`;
+            tabla.innerHTML = `<tr><td colspan="8" class="text-center py-4 text-danger">${error.message}</td></tr>`;
         }
     }
 
-    // --- PARTE 4: Aprobar / Rechazar (PUT) y Eliminar solicitud (DELETE) ---
-    async function cambiarEstado(idComprobante, nuevoEstado) {
+    // --- PARTE 4: Aprobar (con registro automático en Pagos), Rechazar (PUT) y Eliminar (DELETE) ---
+    function aprobarSolicitud(sol, nombre, textoPrestamo) {
+        // Si el comprobante ya trae monto, aprueba y registra el pago inmediatamente en 1 clic
+        if (sol.monto && Number(sol.monto) > 0) {
+            cambiarEstado(sol.idComprobante, "Aprobado", Number(sol.monto), sol.metodoPago || "Transferencia");
+            return;
+        }
+        // Si es una solicitud antigua sin monto, abre el modal para ingresar el monto antes de aprobar
+        if (modalAprobar) {
+            document.getElementById("aprobarIdComprobante").value = sol.idComprobante;
+            document.getElementById("aprobarMonto").value = "";
+            document.getElementById("aprobarMetodo").value = sol.metodoPago || "Transferencia";
+            document.getElementById("aprobarDetalleTexto").textContent = `Asociado: ${nombre} · ${textoPrestamo}`;
+            modalAprobar.show();
+        }
+    }
+
+    if (formAprobar) {
+        formAprobar.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const id = Number(document.getElementById("aprobarIdComprobante").value);
+            const monto = Number(document.getElementById("aprobarMonto").value);
+            const metodo = document.getElementById("aprobarMetodo").value;
+            if (!monto || monto <= 0) return;
+            modalAprobar.hide();
+            await cambiarEstado(id, "Aprobado", monto, metodo);
+        });
+    }
+
+    async function cambiarEstado(idComprobante, nuevoEstado, monto = null, metodoPago = null) {
         try {
+            const payload = { idComprobante: Number(idComprobante), estado: nuevoEstado };
+            if (monto !== null) payload.monto = monto;
+            if (metodoPago !== null) payload.metodoPago = metodoPago;
+
             const respuesta = await fetch("../Modelo/gestionComprobantes.php", {
                 method: "PUT",
                 credentials: "same-origin",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ idComprobante: Number(idComprobante), estado: nuevoEstado })
+                body: JSON.stringify(payload)
             });
             const resultado = await respuesta.json();
             if (!respuesta.ok || !resultado.success) {
